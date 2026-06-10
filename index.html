@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TOML ↔ JSON Converter</title>
+<meta name="description" content="Bidirectional TOML to JSON and JSON to TOML converter with syntax highlighting, error reporting, file upload, and instant conversion.">
+<meta property="og:title" content="TOML ↔ JSON Converter">
+<meta property="og:description" content="Bidirectional TOML to JSON and JSON to TOML converter with syntax highlighting, error reporting, file upload, and instant conversion.">
+<meta property="og:type" content="website">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#0a0a0a;--card:#111827;--accent:#22c55e;--text:#e5e7eb;--border:#1f2937;--muted:#6b7280;--error:#ef4444;--warn:#f59e0b}
+body{font-family:'SF Mono',SFMono-Regular,Consolas,'Liberation Mono',Menlo,monospace;background:var(--bg);color:var(--text);min-height:100vh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;justify-content:space-between;padding:16px 24px;border-bottom:1px solid var(--border);flex-wrap:wrap;gap:12px}
+header h1{font-size:18px;font-weight:600;color:var(--text);display:flex;align-items:center;gap:8px}
+header h1 span.accent{color:var(--accent)}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap}
+button{font-family:inherit;font-size:12px;padding:6px 14px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer;transition:all .15s;display:inline-flex;align-items:center;gap:6px}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button:active{transform:scale(.97)}
+button.primary{background:var(--accent);color:#0a0a0a;border-color:var(--accent);font-weight:600}
+button.primary:hover{opacity:.85;color:#0a0a0a}
+.convert-row{display:flex;align-items:center;justify-content:center;padding:8px 24px;gap:12px}
+.convert-row .arrows{color:var(--accent);font-size:16px;font-weight:700;user-select:none}
+.panels{flex:1;display:flex;min-height:0;overflow:hidden}
+.panel{flex:1;display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--border)}
+.panel:last-child{border-right:none}
+.panel-header{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--card)}
+.panel-header .label{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)}
+.panel-header .actions{display:flex;gap:4px}
+.panel-header button{padding:4px 10px;font-size:11px}
+.editor-wrap{flex:1;position:relative;overflow:hidden}
+textarea{position:absolute;inset:0;width:100%;height:100%;background:transparent;color:var(--text);border:none;outline:none;resize:none;padding:16px;font-family:inherit;font-size:13px;line-height:1.6;tab-size:2;z-index:2;caret-color:var(--accent);white-space:pre;overflow:auto}
+textarea::selection{background:rgba(34,197,94,.2)}
+pre.highlight{position:absolute;inset:0;padding:16px;font-family:inherit;font-size:13px;line-height:1.6;tab-size:2;white-space:pre;overflow:auto;pointer-events:none;z-index:1;margin:0}
+pre.highlight code{font-family:inherit}
+.error-bar{padding:8px 16px;background:rgba(239,68,68,.1);border-top:1px solid rgba(239,68,68,.3);color:var(--error);font-size:12px;line-height:1.5;display:none;max-height:80px;overflow-y:auto}
+.error-bar.visible{display:block}
+.error-bar .line-num{color:var(--warn);font-weight:600}
+.upload-input{display:none}
+footer{padding:10px 24px;border-top:1px solid var(--border);text-align:center;font-size:11px;color:var(--muted)}
+.hl-key{color:#7dd3fc}.hl-str{color:#86efac}.hl-num{color:#fbbf24}.hl-bool{color:#c084fc}.hl-date{color:#f97316}.hl-comment{color:#4b5563;font-style:italic}.hl-brace{color:#6b7280}.hl-null{color:#ef4444}.hl-punct{color:#6b7280}
+@media(max-width:700px){.panels{flex-direction:column}.panel{border-right:none;border-bottom:1px solid var(--border)}}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>TOML <span class="accent">↔</span> JSON</h1>
+  <div class="toolbar">
+    <input type="file" id="fileUpload" class="upload-input" accept=".toml,.json">
+    <button onclick="document.getElementById('fileUpload').click()" title="Upload .toml or .json file">Upload</button>
+    <button onclick="loadSample()" title="Load sample TOML">Sample</button>
+    <button onclick="clearAll()" title="Clear both panels">Clear</button>
+  </div>
+</header>
+
+<div class="convert-row">
+  <button class="primary" onclick="tomlToJson()" title="Convert TOML → JSON">TOML → JSON</button>
+  <span class="arrows">⟷</span>
+  <button class="primary" onclick="jsonToToml()" title="Convert JSON → TOML">JSON → TOML</button>
+</div>
+
+<div class="panels">
+  <div class="panel">
+    <div class="panel-header">
+      <span class="label">TOML</span>
+      <div class="actions">
+        <button onclick="copyText('toml')" title="Copy TOML">Copy</button>
+        <button onclick="download('toml')" title="Download .toml">Download</button>
+      </div>
+    </div>
+    <div class="editor-wrap">
+      <pre class="highlight" id="tomlHighlight"><code></code></pre>
+      <textarea id="tomlInput" spellcheck="false" placeholder="Paste or type TOML here..."></textarea>
+    </div>
+    <div class="error-bar" id="tomlError"></div>
+  </div>
+  <div class="panel">
+    <div class="panel-header">
+      <span class="label">JSON</span>
+      <div class="actions">
+        <button onclick="copyText('json')" title="Copy JSON">Copy</button>
+        <button onclick="download('json')" title="Download .json">Download</button>
+      </div>
+    </div>
+    <div class="editor-wrap">
+      <pre class="highlight" id="jsonHighlight"><code></code></pre>
+      <textarea id="jsonInput" spellcheck="false" placeholder="Paste or type JSON here..."></textarea>
+    </div>
+    <div class="error-bar" id="jsonError"></div>
+  </div>
+</div>
+
+<footer>Bidirectional TOML ↔ JSON Converter &mdash; all processing happens locally in your browser.</footer>
+
+<script>
+const tomlEl=document.getElementById('tomlInput'),jsonEl=document.getElementById('jsonInput');
+const tomlHl=document.getElementById('tomlHighlight').querySelector('code');
+const jsonHl=document.getElementById('jsonHighlight').querySelector('code');
+const tomlErr=document.getElementById('tomlError'),jsonErr=document.getElementById('jsonError');
+
+tomlEl.addEventListener('input',()=>highlightToml());
+jsonEl.addEventListener('input',()=>highlightJson());
+tomlEl.addEventListener('scroll',()=>{document.getElementById('tomlHighlight').scrollTop=tomlEl.scrollTop;document.getElementById('tomlHighlight').scrollLeft=tomlEl.scrollLeft});
+jsonEl.addEventListener('scroll',()=>{document.getElementById('jsonHighlight').scrollTop=jsonEl.scrollTop;document.getElementById('jsonHighlight').scrollLeft=jsonEl.scrollLeft});
+
+document.getElementById('fileUpload').addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f)return;
+  const r=new FileReader();r.onload=()=>{const t=r.result;if(f.name.endsWith('.json')){jsonEl.value=t;highlightJson()}else{tomlEl.value=t;highlightToml()}};r.readAsText(f);e.target.value='';
+});
+
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+
+function highlightToml(){
+  const v=tomlEl.value;
+  tomlHl.innerHTML=v.split('\n').map(line=>{
+    const c=line.indexOf('#');
+    let main=c>=0?line.slice(0,c):line, comment=c>=0?line.slice(c):'';
+    main=esc(main);comment=comment?`<span class="hl-comment">${esc(comment)}</span>`:'';
+    // tables [section]
+    main=main.replace(/^(\s*\[\[?[^\]]*\]\]?)(.*)$/,'<span class="hl-key">$1</span>$2');
+    // key = value
+    main=main.replace(/^(\s*)([\w.-]+)(\s*=\s*)/,'$1<span class="hl-key">$2</span><span class="hl-punct">$3</span>');
+    // strings
+    main=main.replace(/(["'])(?:(?!\1).)*\1/g,'<span class="hl-str">$&</span>');
+    main=main.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/g,'<span class="hl-str">$&</span>');
+    // booleans
+    main=main.replace(/\b(true|false)\b/g,'<span class="hl-bool">$1</span>');
+    // numbers
+    main=main.replace(/(?<==\s*)[-+]?\d[\d_]*(\.\d[\d_]*)?([eE][-+]?\d+)?/g,'<span class="hl-num">$&</span>');
+    main=main.replace(/(?<==\s*)0x[\da-fA-F_]+/g,'<span class="hl-num">$&</span>');
+    // dates
+    main=main.replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?/g,'<span class="hl-date">$&</span>');
+    return main+comment;
+  }).join('\n');
+}
+
+function highlightJson(){
+  const v=jsonEl.value;
+  let s=esc(v);
+  // strings (must do first)
+  s=s.replace(/&quot;(?:[^&]|&(?!quot;))*?&quot;/g,m=>`<span class="hl-str">${m}</span>`);
+  // keys (string before colon)
+  s=s.replace(/(<span class="hl-str">.*?<\/span>)\s*:/g,'<span class="hl-key">$1</span>');
+  // numbers
+  s=s.replace(/(?<![">])\b-?\d+(\.\d+)?([eE][+-]?\d+)?\b/g,'<span class="hl-num">$&</span>');
+  // booleans
+  s=s.replace(/\b(true|false)\b/g,'<span class="hl-bool">$1</span>');
+  // null
+  s=s.replace(/\bnull\b/g,'<span class="hl-null">null</span>');
+  // braces/brackets
+  s=s.replace(/[{}[\]]/g,'<span class="hl-brace">$&</span>');
+  jsonHl.innerHTML=s;
+}
+
+function showErr(el,msg){el.textContent=msg;el.classList.add('visible')}
+function hideErr(el){el.classList.remove('visible');el.textContent=''}
+
+// ─── TOML Parser (built-in, zero-dep) ───
+function parseToml(src){
+  const result={};let current=result;
+  const lines=src.split('\n');
+  const tableRe=/^\s*\[\[([^\]]+)\]\]\s*(#.*)?$/;
+  const tableArrayRe=/^\s*\[\[([^\]]+)\]\]\s*(#.*)?$/;
+  const kvRe=/^\s*([\w.-]+)\s*=\s*(.+)$/;
+  const bsRe=/\\(?!["\\bfnrtu])/g;
+
+  function resolvePath(path,base,isArray){
+    let obj=base;const parts=Array.isArray(path)?path:path.split('.');
+    for(let i=0;i<parts.length-(isArray?0:0);i++){
+      const p=parts[i];
+      if(i===parts.length-1&&isArray){
+        if(!Array.isArray(obj[p]))obj[p]=[];
+        return obj;
+      }
+      if(i===parts.length-1)return obj;
+      if(obj[p]==null)obj[p]={};
+      else if(typeof obj[p]==='string')throw new Error(`Path .${parts.slice(0,i+1).join('.')} is a string, not a table`);
+      obj=obj[p];
+    }
+    return obj;
+  }
+
+  function parseValue(raw){
+    const v=raw.trim();
+    // inline table
+    if(v.startsWith('{')){
+      if(!v.endsWith('}'))throw new Error('Unclosed inline table');
+      return parseInlineTable(v.slice(1,-1));
+    }
+    // array
+    if(v.startsWith('['))return parseArray(v);
+    // multiline strings
+    if(v.startsWith('"""')){
+      if(v.endsWith('"""')&&v.length>6)return v.slice(3,-3);
+      throw new Error('Multiline basic strings not fully supported in this tool');
+    }
+    if(v.startsWith("'''")){
+      if(v.endsWith("'''")&&v.length>6)return v.slice(3,-3);
+      throw new Error('Multiline literal strings not fully supported in this tool');
+    }
+    // basic string
+    if(v.startsWith('"')){
+      if(!v.endsWith('"')||v.length<2)throw new Error('Unclosed string');
+      try{return JSON.parse(v)}catch{return v.slice(1,-1)}
+    }
+    // literal string
+    if(v.startsWith("'")){
+      if(!v.endsWith("'")||v.length<2)throw new Error('Unclosed string');
+      return v.slice(1,-1);
+    }
+    // boolean
+    if(v==='true')return true;if(v==='false')return false;
+    // integer
+    if(/^-?\d[\d_]*$/.test(v)||/^0x[\da-fA-F_]+$/.test(v)||/^0o[0-7_]+$/.test(v)||/^0b[01_]+$/.test(v))
+      return parseInt(v.replace(/_/g,''),10)||0;
+    // float
+    if(/^-?\d[\d_]*\.[\d_]+([eE][-+]?\d+)?$/.test(v)||/^-?\d[\d_]*[eE][-+]?\d+$/.test(v))
+      return parseFloat(v.replace(/_/g,''));
+    // inf/nan
+    if(v==='inf'||v==='+inf')return Infinity;if(v==='-inf')return-Infinity;
+    if(v==='nan'||v==='+nan'||v==='-nan')return NaN;
+    // date
+    if(/^\d{4}-\d{2}-\d{2}/.test(v))return v;
+    throw new Error(`Cannot parse value: ${v}`);
+  }
+
+  function parseInlineTable(inner){
+    if(!inner.trim())return{};
+    const obj={};let buf='',depth=0,inStr=false,q='';
+    for(let i=0;i<inner.length;i++){
+      const c=inner[i];
+      if(inStr){buf+=c;if(c===q)inStr=false;continue}
+      if(c==='"'||c==="'"){inStr=true;q=c;buf+=c;continue}
+      if(c==='{'||c==='[')depth++;if(c==='}'||c===']')depth--;
+      if(c===','&&depth===0){
+        const kv=buf.trim();buf='';
+        if(kv){const m=kv.match(/^([\w.-]+)\s*=\s*(.+)$/s);if(m)obj[m[1]]=parseValue(m[2])}
+        continue;
+      }
+      buf+=c;
+    }
+    const kv=buf.trim();
+    if(kv){const m=kv.match(/^([\w.-]+)\s*=\s*(.+)$/s);if(m)obj[m[1]]=parseValue(m[2])}
+    return obj;
+  }
+
+  function parseArray(raw){
+    const v=raw.trim();if(v==='[]')return[];
+    let inner=v.slice(1);if(inner.endsWith(']'))inner=inner.slice(0,-1);
+    const arr=[];let buf='',depth=0,inStr=false,q='';
+    for(let i=0;i<inner.length;i++){
+      const c=inner[i];
+      if(inStr){buf+=c;if(c===q)inStr=false;continue}
+      if(c==='"'||c==="'"){inStr=true;q=c;buf+=c;continue}
+      if(c==='{'||c==='[')depth++;if(c==='}'||c===']')depth--;
+      if(c===','&&depth===0){
+        const trimmed=buf.trim();if(trimmed)arr.push(parseValue(trimmed));
+        buf='';continue;
+      }
+      buf+=c;
+    }
+    const trimmed=buf.trim();if(trimmed)arr.push(parseValue(trimmed));
+    return arr;
+  }
+
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i];const ln=i+1;
+    const trimmed=line.replace(/#.*$/,'').trim();
+    if(!trimmed)continue;
+    // table array [[...]]
+    let m=line.match(tableArrayRe);
+    if(m&&line.trimStart().startsWith('[[')){
+      const path=m[1].trim().split('.');
+      let obj=result;
+      for(let j=0;j<path.length;j++){
+        if(j===path.length-1){
+          if(!Array.isArray(obj[path[j]]))obj[path[j]]=[];
+          obj[path[j]].push({});current=obj[path[j]][obj[path[j]].length-1];
+        }else{
+          if(obj[path[j]]==null)obj[path[j]]={};
+          if(Array.isArray(obj[path[j]]))obj=obj[path[j]][obj[path[j]].length-1];
+          else obj=obj[path[j]];
+        }
+      }
+      continue;
+    }
+    // table [...]
+    const tMatch=line.match(/^\s*\[([^\]]+)\]\s*(#.*)?$/);
+    if(tMatch&&!line.trimStart().startsWith('[[')){
+      const path=tMatch[1].trim().split('.');
+      let obj=result;
+      for(const p of path){
+        if(Array.isArray(obj[p]))obj=obj[p][obj[p].length-1];
+        else{if(obj[p]==null)obj[p]={};obj=obj[p]}
+      }
+      current=obj;continue;
+    }
+    // key = value
+    const km=trimmed.match(/^([\w.-]+)\s*=\s*(.+)$/s);
+    if(km){
+      const key=km[1],val=km[2];
+      try{current[key]=parseValue(val)}catch(e){throw new Error(`Line ${ln}: ${e.message}`)}
+      continue;
+    }
+    throw new Error(`Line ${ln}: Syntax error: ${line.trim()}`);
+  }
+  return result;
+}
+
+// ─── JSON → TOML serializer ───
+function toToml(obj,prefix=''){
+  const lines=[];
+  const keys=Object.keys(obj);
+  const tables=[];const arrays=[];
+  for(const k of keys){
+    const v=obj[k];
+    if(v&&typeof v==='object'&&!Array.isArray(v)){tables.push(k);continue}
+    if(Array.isArray(v)&&v.length>0&&v.every(x=>x&&typeof x==='object'&&!Array.isArray(x))){arrays.push(k);continue}
+    lines.push(`${quoteKey(k)} = ${serializeVal(v)}`);
+  }
+  for(const k of tables){
+    const full=prefix?prefix+'.'+k:k;
+    lines.push('');lines.push(`[${full}]`);
+    lines.push(...toToml(obj[k],full).split('\n'));
+  }
+  for(const k of arrays){
+    const full=prefix?prefix+'.'+k:k;
+    for(const item of obj[k]){
+      lines.push('');lines.push(`[[${full}]]`);
+      lines.push(...toToml(item,full).split('\n'));
+    }
+  }
+  return lines.join('\n');
+}
+
+function quoteKey(k){/^[\w-]+$/.test(k)?k:k='"'+k.replace(/"/g,'\\"')+'"';return k}
+
+function serializeVal(v){
+  if(v===null||v===undefined)return'""';
+  if(typeof v==='boolean')return v?'true':'false';
+  if(typeof v==='number'){
+    if(v===Infinity)return'inf';if(v===-Infinity)return'-inf';
+    if(Number.isNaN(v))return'nan';
+    return Number.isInteger(v)?v.toString():v.toString();
+  }
+  if(typeof v==='string'){
+    if(/[\n\r\t"]/.test(v))return JSON.stringify(v);
+    return'"'+v.replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"';
+  }
+  if(Array.isArray(v)){
+    if(v.length===0)return'[]';
+    if(v.every(x=>x&&typeof x==='object'&&!Array.isArray(x))){
+      // array of tables handled at higher level
+      return '['+v.map(x=>serializeInlineTable(x)).join(', ')+']';
+    }
+    return '['+v.map(serializeVal).join(', ')+']';
+  }
+  if(typeof v==='object')return serializeInlineTable(v);
+  return String(v);
+}
+
+function serializeInlineTable(obj){
+  const pairs=Object.keys(obj).map(k=>`${quoteKey(k)} = ${serializeVal(obj[k])}`);
+  return '{ '+pairs.join(', ')+' }';
+}
+
+// ─── Actions ───
+function tomlToJson(){
+  hideErr(tomlErr);hideErr(jsonErr);
+  const src=tomlEl.value.trim();
+  if(!src){showErr(tomlErr,'TOML input is empty.');return}
+  try{
+    const parsed=parseToml(src);
+    jsonEl.value=JSON.stringify(parsed,null,2);
+    highlightJson();
+  }catch(e){
+    showErr(tomlErr,e.message);
+  }
+}
+
+function jsonToToml(){
+  hideErr(tomlErr);hideErr(jsonErr);
+  const src=jsonEl.value.trim();
+  if(!src){showErr(jsonErr,'JSON input is empty.');return}
+  try{
+    const parsed=JSON.parse(src);
+    if(typeof parsed!=='object'||parsed===null||Array.isArray(parsed)){showErr(jsonErr,'Top-level JSON must be an object.');return}
+    tomlEl.value=toToml(parsed);
+    highlightToml();
+  }catch(e){
+    const msg=e.message;
+    const posMatch=msg.match(/position\s+(\d+)/i);
+    if(posMatch){
+      const pos=parseInt(posMatch[1]);
+      const before=src.slice(0,pos);
+      const line=before.split('\n').length;
+      const col=pos-before.lastIndexOf('\n');
+      showErr(jsonErr,`Line ${line}, col ${col}: ${msg}`);
+    }else{
+      showErr(jsonErr,msg);
+    }
+  }
+}
+
+function copyText(which){
+  const el=which==='toml'?tomlEl:jsonEl;
+  navigator.clipboard.writeText(el.value).then(()=>{
+    const btn=el.closest('.panel').querySelector('.actions button:first-child');
+    const orig=btn.textContent;btn.textContent='Copied!';btn.style.color='var(--accent)';
+    setTimeout(()=>{btn.textContent=orig;btn.style.color=''},1200);
+  });
+}
+
+function download(which){
+  const el=which==='toml'?tomlEl:jsonEl;
+  const ext=which==='toml'?'.toml':'.json';
+  const mime=which==='toml'?'text/x-toml':'application/json';
+  const blob=new Blob([el.value],{type:mime});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download='converted'+ext;a.click();URL.revokeObjectURL(a.href);
+}
+
+function loadSample(){
+  tomlEl.value=`# Server configuration
+[server]
+host = "127.0.0.1"
+port = 8080
+debug = true
+
+[database]
+host = "localhost"
+port = 5432
+name = "myapp_production"
+pool_size = 10
+
+[database.credentials]
+username = "admin"
+password = "s3cret!"
+
+# Feature flags
+[features]
+dark_mode = true
+notifications = false
+max_upload_mb = 50
+
+[[users]]
+name = "Alice"
+email = "alice@example.com"
+active = true
+
+[[users]]
+name = "Bob"
+email = "bob@example.com"
+active = false`;
+  highlightToml();
+}
+
+function clearAll(){
+  tomlEl.value='';jsonEl.value='';
+  tomlHl.innerHTML='';jsonHl.innerHTML='';
+  hideErr(tomlErr);hideErr(jsonErr);
+}
+
+// init highlighting
+highlightToml();highlightJson();
+</script>
+</body>
+</html>
